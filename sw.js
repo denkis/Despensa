@@ -1,6 +1,6 @@
 // Service worker: permite instalar la app y abrirla aunque no haya internet.
 // Los datos siempre se piden a la red (Supabase); aquí solo se guarda la propia app.
-const CACHE = "alacena-v2";
+const CACHE = "alacena-v3";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "js/util.js", "js/data.js", "js/lookup.js", "js/scanner.js",
   "vendor/supabase.js", "vendor/zxing.min.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon.svg"];
 

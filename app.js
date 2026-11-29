@@ -101,12 +101,12 @@ function renderChips() {
   const all = [...products.values()];
   const nBuy = all.filter(needsBuy).length, nExp = all.filter(expiring).length;
   const mk = (id, label, n, cls) => h("button", { class: "chip " + (cls || ""), type: "button", "aria-pressed": String(ui.filter === id), onclick: () => { ui.filter = id; renderChips(); renderList(); } }, label, n != null ? h("b", null, n) : null);
-  $("#chips").replaceChildren(
+  $("#chips").replaceChildren(...[
     mk("all", "Todo", all.length),
     nBuy ? mk("buy", "Por reponer", nBuy, "alert") : null,
     nExp ? mk("exp", "Por vencer", nExp) : null,
     ...GROUPS.map(g => mk(g.id, g.name, all.filter(p => catById(p.cat).g === g.id).length))
-  );
+  ].filter(Boolean));
 }
 function itemRow(p) {
   const st = status(p), u = unitById(p.unit), d = daysUntil(p.expiry);
