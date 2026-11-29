@@ -390,7 +390,7 @@ function showResult(p, msg, warn) {
           h("button", { type: "button", "aria-label": "Quitar uno", disabled: q.qty <= 0, onclick: async () => { await adjust(q.id, -step); draw(); } }, "−"),
           h("div", { class: "qty" }, fmt(q.qty), h("small", null, u.short)),
           h("button", { type: "button", "aria-label": "Agregar uno", onclick: async () => { await adjust(q.id, step); draw(); } }, "+"))),
-      needsBuy(q) ? h("div", { class: "hint" }, "Está en o bajo el mínimo (" + fmt(q.min) + "): quedó en la lista de compras.") : null);
+      needsBuy(q) ? h("div", { class: "hint" }, "Está en o bajo el mínimo (" + fmt(q.min) + "): quedó en la lista de compras.") : "");
   };
   draw();
   $("#scan-result").replaceChildren(box);

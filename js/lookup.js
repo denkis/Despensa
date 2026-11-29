@@ -8,18 +8,32 @@ const SOURCES = [
   { host: "world.openproductsfacts.org", defaultCat: "hogar" },
 ];
 
-// Etiquetas de categoría de Open Food Facts -> categorías de la app (la primera que coincide gana)
+// Reglas para adivinar la categoría de la app. Se prueban en orden sobre las etiquetas de
+// categoría de la base y sobre el nombre del producto; gana la primera que coincide.
 const CAT_RULES = [
+  // Limpieza y cuidado personal primero: las bases de alimentos también contienen algunos de estos productos.
+  [/dish ?wash|lavaloza|lava ?loza|lavavajilla/, "limpieza-cocina"],
+  [/laundry|detergent|detergente|suavizante|fabric-softener|quitamanchas|lavander/, "limpieza-ropa"],
+  [/toilet-clean|bathroom-clean|limpia ?ba[ñn]o|wc\b|inodoro|sarro/, "limpieza-bano"],
+  [/cleaning|clean(er|ing)|disinfect|bleach|cloro|limpia|desinfect|lavagina|pisos|multiuso|household-products|household-supplies/, "limpieza-pisos"],
+  [/diaper|pa[ñn]al|toallitas|pet-food|dog-food|cat-food|alimento para (perro|gato)|mascota|baby-(food|care)|infant/, "bebe-mascotas"],
+  [/deodorant|desodorante|antiperspirant|shampoo|champ[uú]|conditioner|acondicionador|soap|jab[oó]n|toothpaste|pasta dental|cepillo|dental|mouthwash|enjuague|razor|afeitar|cosmetic|personal-care|hygiene|higiene|body|skin|lotion|loci[oó]n|perfume|toalla higi[eé]nica|tampon|papel higi[eé]nico|toilet-paper|hair|cabello|beauty/, "higiene"],
+  [/medicine|medicament|paracetamol|ibuprofeno|vitamin|first-aid|botiqu[ií]n|curita|alcohol gel|supplement/, "botiquin"],
+  [/battery|pilas?\b|bater[ií]a|ampolleta|bombilla|light-bulb|bolsas? de basura|garbage-bag/, "hogar"],
+  // Alimentos
   [/frozen|ice-cream|helados|congelad/, "congelados"],
-  [/dairies|milks|yogurts|cheeses|butters|creams|eggs|lacteos|refrigerated|charcuter|meats|sausages/, "lacteos"],
-  [/beverages|waters|sodas|juices|wines|beers|coffees|teas|infusions|bebidas/, "bebidas"],
-  [/snacks|biscuits|cookies|chocolates|candies|confectioneries|sweet|cakes|chips|crisps|dulces/, "snacks"],
-  [/canned|preserved|sauces|condiments|spreads|oils|vinegars|salsas|conserv|ketchup|mayonnaise/, "conservas"],
+  [/dairies|milks|yogurts|cheeses|butters|creams|eggs|lacteos|refrigerated|charcuter|meats|sausages|leche|yogur|queso|mantequilla/, "lacteos"],
+  [/beverages|waters|sodas|juices|wines|beers|coffees|teas|infusions|bebidas|bebida|jugo|agua|cerveza|vino/, "bebidas"],
+  [/snacks|biscuits|cookies|chocolates|candies|confectioneries|sweet|cakes|chips|crisps|dulces|galleta|chocolate|papas fritas/, "snacks"],
+  [/canned|preserved|sauces|condiments|spreads|oils|vinegars|salsas|conserv|ketchup|mayonnaise|aceite|at[uú]n|salsa/, "conservas"],
 ];
 
-function guessCat(tags, fallback) {
-  const text = (tags || []).join(" ").toLowerCase();
-  for (const [re, cat] of CAT_RULES) if (re.test(text)) return cat;
+function guessCat(tags, name, fallback) {
+  // Primero las etiquetas de la base (más confiables), después el nombre del producto.
+  for (const text of [(tags || []).join(" ").toLowerCase(), String(name || "").toLowerCase()]) {
+    if (!text.trim()) continue;
+    for (const [re, cat] of CAT_RULES) if (re.test(text)) return cat;
+  }
   return fallback;
 }
 
@@ -54,7 +68,7 @@ export async function lookupBarcode(code) {
       return {
         name,
         brand: (j.product.brands || "").split(",")[0].trim(),
-        cat: guessCat(j.product.categories_tags, s.defaultCat),
+        cat: guessCat(j.product.categories_tags, name, s.defaultCat),
         source: s.host.replace("world.", "").replace(".org", ""),
       };
     }
