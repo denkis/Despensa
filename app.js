@@ -373,6 +373,31 @@ let formState = null;
 $("#f-cat").replaceChildren(...GROUPS.map(g => h("optgroup", { label: g.name }, CATS.filter(c => c.g === g.id).map(c => h("option", { value: c.id }, c.name)))));
 $("#f-unit").replaceChildren(...UNITS.map(u => h("option", { value: u.id }, u.label)));
 
+// Lo último que elegiste al registrar un producto nuevo: se usa como punto de partida del siguiente.
+function lastUsed() {
+  try { return JSON.parse(lsGet("alacena.last") || "{}") || {}; } catch { return {}; }
+}
+const rememberLast = prod => lsSet("alacena.last", JSON.stringify({ cat: prod.cat, unit: prod.unit, loc: prod.loc }));
+
+// Marca sugerida por el código: los primeros 7 dígitos identifican al fabricante, así que si ya tienes
+// un producto con el mismo prefijo, lo más probable es que sea de la misma marca.
+function brandByPrefix(code) {
+  const c = String(code).replace(/\D/g, "");
+  if (c.length < 12) return "";
+  const pre = c.slice(0, 7), votes = new Map();
+  for (const p of products.values()) {
+    const b = String(p.barcode || "");
+    if (p.brand && b.length >= 12 && b.slice(0, 7) === pre) votes.set(p.brand, (votes.get(p.brand) || 0) + 1);
+  }
+  let best = "", n = 0;
+  for (const [brand, k] of votes) if (k > n) { best = brand; n = k; }
+  return best;
+}
+function fillBrandList() {
+  const brands = [...new Set([...products.values()].map(p => p.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+  $("#brands").replaceChildren(...brands.map(b => h("option", { value: b })));
+}
+
 // opts: { id } para editar; { barcode, name, brand, cat, qty, onSaved, onCancel, note } para uno nuevo
 function openForm(opts) {
   const p = opts.id ? products.get(opts.id) : null;
@@ -382,12 +407,14 @@ function openForm(opts) {
   $("#f-name").value = p ? p.name : opts.name || "";
   $("#f-brand").value = p ? p.brand : opts.brand || "";
   $("#f-code").value = p ? p.barcode : opts.barcode || "";
-  $("#f-cat").value = p ? p.cat : opts.cat || "despensa";
-  $("#f-unit").value = p ? p.unit : "un";
+  const last = p ? {} : lastUsed();
+  fillBrandList();
+  $("#f-cat").value = p ? p.cat : opts.cat || (CATS.some(c => c.id === last.cat) ? last.cat : "despensa");
+  $("#f-unit").value = p ? p.unit : UNITS.some(u => u.id === last.unit) ? last.unit : "un";
   $("#f-qty").value = p ? p.qty : opts.qty != null ? opts.qty : 1;
   $("#f-min").value = p ? p.min : 1;
   $("#f-ideal").value = p && p.ideal ? p.ideal : "";
-  $("#f-loc").value = p ? p.loc : "Alacena";
+  $("#f-loc").value = p ? p.loc : last.loc != null ? last.loc : "Alacena";
   $("#f-exp").value = p ? p.expiry : "";
   $("#more").open = !!p;
   $("#f-del").hidden = !p;
@@ -422,6 +449,7 @@ $("#form").addEventListener("submit", async e => {
     const saved = formState.id ? await data.updateProduct(formState.id, prod) : await data.createProduct(prod);
     products.set(saved.id, saved);
     const cb = formState.onSaved, wasNew = !formState.id;
+    if (wasNew) rememberLast(prod);
     closeForm(false);
     renderAll();
     if (cb) cb(saved); else toast(wasNew ? "Producto agregado" : "Cambios guardados");
@@ -545,14 +573,18 @@ async function newProduct(code) {
   camMsg("Código " + code + ": buscando el producto…");
   const info = await lookupBarcode(code);
   camMsg("Apunta al código de barras");
+  const hint = (info && info.brand) || brandByPrefix(code);
   await new Promise(resolve => {
     openForm({
       barcode: code,
       name: info ? info.name : "",
-      brand: info ? info.brand : "",
-      cat: info ? info.cat : "despensa",
+      brand: hint,
+      cat: info ? info.cat : undefined,
       qty: ui.mode === "add" ? 1 : 0,
-      note: info ? "Encontrado en " + info.source + ". Revisa el nombre y la categoría." : "No encontré este código en las bases abiertas. Escribe el nombre una sola vez; la próxima vez se reconocerá solo.",
+      note: info
+        ? "Encontrado en " + info.source + ". Revisa el nombre y la categoría."
+        : "No encontré este código en las bases abiertas. Escribe el nombre una sola vez; la próxima vez se reconocerá solo." +
+          (hint ? " Marca sugerida por el código: " + hint + "." : ""),
       onSaved: p => { showResult(p, "Producto nuevo registrado"); resolve(); },
       onCancel: resolve,
     });
