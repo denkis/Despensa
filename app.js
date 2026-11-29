@@ -32,6 +32,7 @@ function toast(msg, action) {
 function errorText(e) {
   if (!e) return "Error desconocido.";
   if (e.code === "23505") return "Ya existe un producto con ese código de barras.";
+  if (["42703", "PGRST204"].includes(e.code)) return "Falta actualizar la base de datos (supabase/migrations/002_lista_compras.sql).";
   if (e.code === "42501" || /row-level security/i.test(e.message || "")) return "No tienes permiso para editar.";
   if (!navigator.onLine) return "Sin internet. Inténtalo de nuevo cuando vuelva la conexión.";
   return "No se pudo guardar. Inténtalo otra vez.";
@@ -51,9 +52,11 @@ async function refresh() {
   if (refreshing) { refreshAgain = true; return; }
   refreshing = true;
   try {
-    const list = await data.listProducts();
+    const [list, ex] = await Promise.all([data.listProducts(), data.listExtras().catch(() => null)]);
     products.clear();
     list.forEach(p => products.set(p.id, p));
+    extrasOk = ex !== null;
+    extras = ex || [];
     loaded = true;
     if (syncState === "off") setSync("live");
   } catch (e) {
@@ -164,42 +167,184 @@ function renderBanner() {
 }
 
 // ---------- compras ----------
-const buyItems = () => [...products.values()].filter(needsBuy).sort((a, b) =>
+let extras = [];          // cosas sueltas que no están en el inventario
+let extrasOk = true;      // false si aún no se ejecutó la actualización de la base de datos
+const RECENT_KEY = "alacena.recent";
+function loadRecent() {
+  try {
+    const lim = Date.now() - 48 * 3600e3;
+    return JSON.parse(lsGet(RECENT_KEY) || "[]").filter(r => r && r.at > lim).slice(0, 8);
+  } catch { return []; }
+}
+let recent = loadRecent();
+const saveRecent = () => lsSet(RECENT_KEY, JSON.stringify(recent.slice(0, 8)));
+
+const onShopList = p => needsBuy(p) || p.onList;
+const buyQtyOf = p => (p.buyQty > 0 ? p.buyQty : needsBuy(p) ? suggest(p) : 1);
+const buyItems = () => [...products.values()].filter(onShopList).sort((a, b) =>
   (status(a) === "out" ? 0 : 1) - (status(b) === "out" ? 0 : 1) || catById(a.cat).name.localeCompare(catById(b.cat).name, "es") || a.name.localeCompare(b.name, "es"));
+const buyCount = () => buyItems().length + extras.length;
+
+// Ventana de confirmación. Devuelve una promesa con true (aceptó) o false (canceló).
+function ask({ title, body, ok, danger }) {
+  return new Promise(resolve => {
+    const d = $("#dialog"), okBtn = $("#dlg-ok"), cancel = $("#dlg-cancel");
+    $("#dlg-title").textContent = title;
+    $("#dlg-body").replaceChildren(...[].concat(body || []).filter(Boolean));
+    okBtn.textContent = ok || "Aceptar";
+    okBtn.className = "btn " + (danger ? "danger" : "primary");
+    d.hidden = false;
+    cancel.focus();
+    const done = v => { d.hidden = true; okBtn.onclick = cancel.onclick = d.onclick = null; resolve(v); };
+    okBtn.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    d.onclick = e => { if (e.target === d) done(false); };
+  });
+}
+function listError(e) {
+  const missing = e && (["42703", "42P01", "PGRST204", "PGRST205"].includes(e.code) || /column|relation|schema cache/i.test(e.message || ""));
+  toast(missing ? "Falta actualizar la base de datos: ejecuta supabase/migrations/002_lista_compras.sql en Supabase." : errorText(e));
+}
+
+function buyRow(p) {
+  const n = buyQtyOf(p), u = unitById(p.unit), auto = needsBuy(p), edit = canEdit();
+  const meta = auto ? (status(p) === "out" ? "Agotado" : "Tienes " + fmt(p.qty) + " · mínimo " + fmt(p.min)) : "Agregado a mano · tienes " + fmt(p.qty);
+  return h("li", { class: "buy-item" + (edit ? "" : " ro") },
+    edit ? h("button", { class: "check", type: "button", "aria-label": "Marcar " + p.name + " como comprado", onclick: () => bought(p) }) : null,
+    h("div", { style: "min-width:0" },
+      h("div", { class: "name" }, p.name),
+      h("div", { class: "meta" }, meta),
+      edit && p.onList && !auto ? h("button", { class: "link", type: "button", onclick: () => removeFromList(p) }, "Quitar de la lista") : null),
+    h("div", { class: "buy-n" }, "+" + fmt(n), h("small", null, u.short)));
+}
+function extraRow(x) {
+  const edit = canEdit();
+  return h("li", { class: "buy-item" + (edit ? "" : " ro") },
+    edit ? h("button", { class: "check", type: "button", "aria-label": "Marcar " + x.name + " como comprado", onclick: () => boughtExtra(x) }) : null,
+    h("div", { style: "min-width:0" }, h("div", { class: "name" }, x.name), h("div", { class: "meta" }, "Fuera del inventario")),
+    h("div", { class: "buy-n" }, ""));
+}
 
 function renderBuy() {
-  const arr = buyItems();
-  $("#buy-sub").textContent = arr.length ? arr.length + (arr.length === 1 ? " producto bajo el mínimo" : " productos bajo el mínimo") : "";
-  $("#buy-copy").hidden = !arr.length;
+  const arr = buyItems(), total = arr.length + extras.length, edit = canEdit();
+  $("#buy-sub").textContent = total ? total + (total === 1 ? " producto" : " productos") : "";
+  $("#buy-copy").hidden = !total;
+  $("#buy-add").hidden = !edit;
   const host = $("#buy-list");
   if (!loaded) { host.replaceChildren(h("div", { class: "empty" }, "Cargando…")); return; }
-  if (!arr.length) {
-    host.replaceChildren(h("div", { class: "empty" }, h("h2", null, "Nada por comprar"), h("p", null, "Cuando un producto llegue a su mínimo crítico aparecerá aquí con la cantidad sugerida.")));
-    return;
+  const out = [];
+  if (!total) {
+    out.push(h("div", { class: "empty" }, h("h2", null, "Nada por comprar"),
+      h("p", null, "Los productos que lleguen a su mínimo aparecen solos." + (edit ? " También puedes armar tu lista a mano con el botón Agregar." : ""))));
   }
-  const edit = canEdit(), out = [];
   for (const g of GROUPS) {
     const items = arr.filter(p => catById(p.cat).g === g.id);
     if (!items.length) continue;
     out.push(h("div", { class: "group" },
       h("div", { class: "group-h" }, h("span", { class: "dot " + g.id }), g.name),
-      h("ul", { class: "list" }, items.map(p => {
-        const n = suggest(p), u = unitById(p.unit);
-        return h("li", { class: "buy-item" + (edit ? "" : " ro") },
-          edit ? h("button", { class: "check", type: "button", "aria-label": "Marcar " + p.name + " como comprado", onclick: () => bought(p) }) : null,
-          h("div", { style: "min-width:0" }, h("div", { class: "name" }, p.name), h("div", { class: "meta" }, status(p) === "out" ? "Agotado" : "Tienes " + fmt(p.qty) + " · mínimo " + fmt(p.min))),
-          h("div", { class: "buy-n" }, "+" + fmt(n), h("small", null, u.short)));
-      }))));
+      h("ul", { class: "list" }, items.map(buyRow))));
+  }
+  if (extras.length) {
+    out.push(h("div", { class: "group" },
+      h("div", { class: "group-h" }, h("span", { class: "dot home" }), "Otros"),
+      h("ul", { class: "list" }, extras.map(extraRow))));
+  }
+  if (edit && recent.length) {
+    out.push(h("div", { class: "group" },
+      h("div", { class: "group-h" }, "Comprado hace poco", h("span", { class: "sub" }, "puedes deshacer")),
+      h("ul", { class: "list" }, recent.map(r => h("li", { class: "recent-row" },
+        h("div", { style: "min-width:0" }, h("div", { class: "name" }, r.name), h("div", { class: "meta" }, "Se sumó al inventario")),
+        h("div", { class: "buy-n" }, "+" + fmt(r.n)),
+        h("button", { class: "btn sm", type: "button", onclick: () => undoRecent(r) }, "Deshacer"))))));
   }
   host.replaceChildren(...out);
 }
+
+// Marcar como comprado: siempre pide confirmación y permite corregir la cantidad.
 async function bought(p) {
-  const n = suggest(p);
+  let n = buyQtyOf(p);
+  const step = stepOf(p), u = unitById(p.unit);
+  const val = h("div", { class: "qty" }, fmt(n), h("small", null, u.short));
+  const set = v => { n = Math.max(step, Math.round(v * 100) / 100); val.firstChild.nodeValue = fmt(n); };
+  const body = [
+    h("p", null, "Se sumará al inventario. Ahora tienes " + fmt(p.qty) + " " + u.short + "."),
+    h("div", { class: "stepper center" },
+      h("button", { type: "button", "aria-label": "Menos", onclick: () => set(n - step) }, "−"), val,
+      h("button", { type: "button", "aria-label": "Más", onclick: () => set(n + step) }, "+")),
+  ];
+  if (!(await ask({ title: "¿Compraste " + p.name + "?", body, ok: "Sí, sumar" }))) return;
   const r = await adjust(p.id, n);
-  if (r) toast(p.name + ": +" + fmt(n) + " al inventario", { label: "Deshacer", run: () => adjust(p.id, -n) });
+  if (!r) return;
+  if (p.onList) { try { await data.setOnList(p.id, false, 0); p.onList = false; p.buyQty = 0; } catch {} }
+  recent.unshift({ id: p.id, name: p.name, n, at: Date.now() });
+  recent = recent.slice(0, 8); saveRecent();
+  renderAll();
+  toast(p.name + ": +" + fmt(n) + " al inventario");
 }
+async function undoRecent(r) {
+  recent = recent.filter(x => x !== r); saveRecent();
+  const p = products.get(r.id);
+  if (p) {
+    const res = await adjust(r.id, -r.n);
+    if (res) { try { await data.setOnList(r.id, true, r.n); p.onList = true; p.buyQty = r.n; } catch {} toast(p.name + " volvió a la lista"); }
+  } else toast("Ese producto ya no existe en el inventario.");
+  renderAll();
+}
+async function removeFromList(p) {
+  if (!(await ask({ title: "¿Quitar " + p.name + " de la lista?", body: h("p", null, "El producto sigue en tu inventario."), ok: "Quitar" }))) return;
+  try { await data.setOnList(p.id, false, 0); p.onList = false; p.buyQty = 0; renderAll(); toast("Quitado de la lista"); } catch (e) { listError(e); }
+}
+async function boughtExtra(x) {
+  if (!(await ask({ title: "¿Ya compraste " + x.name + "?", body: h("p", null, "Se quitará de la lista."), ok: "Sí, quitar" }))) return;
+  try {
+    await data.deleteExtra(x.id);
+    extras = extras.filter(e => e.id !== x.id); renderAll();
+    toast(x.name + " quitado de la lista", { label: "Deshacer", run: async () => { try { extras.push(await data.addExtra(x.name)); renderAll(); } catch (e) { listError(e); } } });
+  } catch (e) { listError(e); }
+}
+
+// ---- agregar a mano ----
+function renderAddResults() {
+  const host = $("#add-results");
+  const q = $("#add-q").value.trim(), nq = norm(q);
+  const rows = [];
+  const cands = [...products.values()].filter(p => !onShopList(p) && (!nq || norm(p.name + " " + p.brand + " " + catById(p.cat).name).includes(nq)))
+    .sort((a, b) => a.name.localeCompare(b.name, "es")).slice(0, 40);
+  for (const p of cands) {
+    rows.push(h("div", { class: "add-row" },
+      h("div", { style: "min-width:0" }, h("div", { class: "name" }, p.name), h("div", { class: "meta" }, "Tienes " + fmt(p.qty) + " " + unitById(p.unit).short + " · " + catById(p.cat).name)),
+      h("button", { class: "btn sm", type: "button", onclick: () => addToList(p) }, "Agregar")));
+  }
+  if (q && extrasOk) {
+    rows.push(h("div", { class: "add-row new" },
+      h("div", { style: "min-width:0" }, h("div", { class: "name" }, "«" + q + "»"), h("div", { class: "meta" }, "Agregar como producto suelto, sin inventario")),
+      h("button", { class: "btn sm primary", type: "button", onclick: () => addExtraItem(q) }, "Agregar")));
+  }
+  if (!rows.length) rows.push(h("div", { class: "add-row" }, h("div", { class: "meta" }, q ? "No hay coincidencias." : "Todos tus productos ya están en la lista.")));
+  host.replaceChildren(...rows);
+}
+async function addToList(p) {
+  try {
+    await data.setOnList(p.id, true, 1);
+    p.onList = true; p.buyQty = 1;
+    renderAll(); toast(p.name + " agregado a la lista");
+  } catch (e) { listError(e); }
+}
+async function addExtraItem(name) {
+  try {
+    extras.push(await data.addExtra(name.slice(0, 80)));
+    $("#add-q").value = ""; renderAll(); toast(name + " agregado a la lista");
+  } catch (e) { listError(e); }
+}
+$("#buy-add").onclick = () => { $("#add-q").value = ""; $("#add-sheet").hidden = false; $("#add-sheet").scrollTop = 0; renderAddResults(); };
+$("#add-close").onclick = () => { $("#add-sheet").hidden = true; };
+$("#add-q").addEventListener("input", renderAddResults);
+
 $("#buy-copy").addEventListener("click", async () => {
-  const lines = buyItems().map(p => "• " + p.name + " — " + fmt(suggest(p)) + " " + unitById(p.unit).short);
+  const lines = [
+    ...buyItems().map(p => "• " + p.name + " — " + fmt(buyQtyOf(p)) + " " + unitById(p.unit).short),
+    ...extras.map(x => "• " + x.name),
+  ];
   const text = "Lista de compras\n" + lines.join("\n");
   const box = $("#copybox");
   try { await navigator.clipboard.writeText(text); toast("Lista copiada"); box.hidden = true; }
@@ -212,12 +357,12 @@ function renderTabs() {
   $("#view-buy").hidden = ui.tab !== "buy";
   $("#tab-inv").setAttribute("aria-current", ui.tab === "inv" ? "page" : "false");
   $("#tab-buy").setAttribute("aria-current", ui.tab === "buy" ? "page" : "false");
-  const n = [...products.values()].filter(needsBuy).length;
+  const n = buyCount();
   const b = $("#buy-badge"); b.hidden = !n; b.textContent = n;
   $("#fab").hidden = !canEdit();
   document.querySelector(".nav-in").classList.toggle("ro", !canEdit());
 }
-function renderAll() { renderTabs(); renderBanner(); renderChips(); renderList(); renderBuy(); }
+function renderAll() { renderTabs(); renderBanner(); renderChips(); renderList(); renderBuy(); if (!$("#add-sheet").hidden) renderAddResults(); }
 const setTab = t => { ui.tab = t; lsSet("alacena.tab", t); window.scrollTo(0, 0); renderTabs(); };
 $("#tab-inv").onclick = () => setTab("inv");
 $("#tab-buy").onclick = () => setTab("buy");
@@ -425,7 +570,9 @@ $("#signout").onclick = async () => { await data.signOut(); $("#account").hidden
 
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#form-sheet").hidden) closeForm(true);
+  if (!$("#dialog").hidden) $("#dlg-cancel").click();
+  else if (!$("#add-sheet").hidden) $("#add-sheet").hidden = true;
+  else if (!$("#form-sheet").hidden) closeForm(true);
   else if (!$("#account").hidden) $("#account").hidden = true;
   else if (!$("#scan").hidden) closeScan();
 });

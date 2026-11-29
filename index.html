@@ -66,7 +66,10 @@
     <section id="view-buy" aria-label="Lista de compras" hidden>
       <div class="buy-head">
         <div><h2>Por comprar</h2><p id="buy-sub"></p></div>
-        <button id="buy-copy" class="btn sm">Copiar lista</button>
+        <div class="buy-btns">
+          <button id="buy-add" class="btn sm primary">+ Agregar</button>
+          <button id="buy-copy" class="btn sm">Copiar</button>
+        </div>
       </div>
       <textarea id="copybox" class="copybox" readonly hidden aria-label="Lista para copiar"></textarea>
       <div id="buy-list"></div>
@@ -153,6 +156,24 @@
       <div><div class="hint">Permiso</div><div id="acc-role" class="name"></div></div>
     </div>
     <div class="stack"><button class="btn" id="signout">Cerrar sesión</button></div>
+  </div>
+</div>
+
+<!-- Agregar a la lista de compras -->
+<div id="add-sheet" class="sheet" hidden role="dialog" aria-label="Agregar a la lista de compras">
+  <div class="sheet-in">
+    <div class="sheet-bar"><h2>Agregar a la lista</h2><button class="btn sm" id="add-close">Listo</button></div>
+    <input id="add-q" class="search" type="search" placeholder="Busca en tu inventario o escribe algo nuevo" autocomplete="off">
+    <div id="add-results" class="add-results"></div>
+  </div>
+</div>
+
+<!-- Confirmación -->
+<div id="dialog" class="dialog" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
+  <div class="dialog-card">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <div class="dlg-actions"><button class="btn" id="dlg-cancel" type="button">Cancelar</button><button class="btn primary" id="dlg-ok" type="button">Aceptar</button></div>
   </div>
 </div>
 

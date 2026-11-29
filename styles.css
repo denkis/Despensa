@@ -170,3 +170,24 @@ h1, h2, h3 { font-family: var(--font-head); margin: 0; text-wrap: balance; }
   padding: 11px 16px; border-radius: 12px; display: flex; gap: 14px; align-items: center; max-width: min(92vw, 520px); font-size: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
 .toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; padding: 0; }
 @media (prefers-reduced-motion: no-preference) { .toast { animation: up .18s ease-out; } @keyframes up { from { opacity: 0; transform: translate(-50%, 8px); } } }
+
+/* lista de compras manual y confirmaciones */
+.buy-btns { display: flex; gap: 8px; }
+.link { background: none; border: 0; padding: 4px 0 0; color: var(--accent); font-size: 12.5px; font-weight: 600; text-decoration: underline; }
+.group-h .sub { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.recent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); }
+.recent-row:first-child { border-top: 0; }
+.recent-row .buy-n { font-size: 16px; }
+.add-results { display: grid; gap: 0; margin-top: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.add-results:empty { display: none; }
+.add-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px 10px 14px; border-top: 1px solid var(--line); }
+.add-row:first-child { border-top: 0; }
+.add-row.new { background: var(--accent-soft); }
+.dialog { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .55); display: grid; place-items: center; padding: 20px max(16px, env(safe-area-inset-left, 0px)); }
+.dialog-card { background: var(--surface); color: var(--ink); border-radius: 18px; padding: 20px; width: 100%; max-width: 380px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+.dialog-card h3 { font-size: 19px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.dialog-card p { margin: 0; color: var(--ink-2); }
+.dlg-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.dlg-actions .btn { padding: 13px 10px; }
+.stepper.center { justify-content: center; margin-top: 12px; gap: 6px; }
+.stepper.center .qty { min-width: 64px; font-size: 22px; }

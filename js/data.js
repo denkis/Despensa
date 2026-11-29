@@ -20,6 +20,8 @@ const toProduct = r => ({
   ideal: Number(r.ideal) || 0,
   loc: r.loc || "",
   expiry: r.expiry || "",
+  onList: r.on_list === true,
+  buyQty: Number(r.buy_qty) || 0,
 });
 
 const toRow = p => ({
@@ -79,11 +81,38 @@ export async function deleteProduct(id) {
   if (error) throw error;
 }
 
+// ---- lista de compras manual ----
+// Productos agregados a mano a la lista (aunque estén sobre su mínimo).
+export async function setOnList(id, on, qty) {
+  const { error } = await sb.from("products").update({ on_list: !!on, buy_qty: on ? qty || 1 : 0 }).eq("id", id);
+  if (error) throw error;
+}
+// Cosas sueltas que no están en el inventario.
+export async function listExtras() {
+  const { data, error } = await sb.from("shopping_extras").select("*").order("created_at").limit(500);
+  if (error) throw error;
+  return data.map(r => ({ id: r.id, name: r.name }));
+}
+export async function addExtra(name) {
+  const { data, error } = await sb.from("shopping_extras").insert({ name }).select().single();
+  if (error) throw error;
+  return { id: data.id, name: data.name };
+}
+export async function deleteExtra(id) {
+  const { error } = await sb.from("shopping_extras").delete().eq("id", id);
+  if (error) throw error;
+}
+
 // Avisa cuando alguien cambia un producto. Devuelve una función para dejar de escuchar.
 export function subscribe(onChange, onState) {
   const ch = sb
     .channel("products-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "products" }, onChange)
     .subscribe(status => onState && onState(status));
-  return () => sb.removeChannel(ch);
+  // Canal aparte: si la tabla de extras aún no existe, no afecta al resto de la app.
+  const ch2 = sb
+    .channel("extras-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "shopping_extras" }, onChange)
+    .subscribe();
+  return () => { sb.removeChannel(ch); sb.removeChannel(ch2); };
 }
