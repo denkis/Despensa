@@ -4,6 +4,6 @@
 // de la base de datos (supabase/schema.sql), no el secreto de esta clave.
 // NUNCA pegues aquí la clave "service_role".
 export const CONFIG = {
-  SUPABASE_URL: "https://TU-PROYECTO.supabase.co",
+  SUPABASE_URL: "https://jxdpsdimcvbhvzxsoqgk.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_dI3zT6abreahIY04mCXh4A_x_fIZ4T5",
 };
